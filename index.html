@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0d10">
+<title>Claude Code — context tokens & /clear economics</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --surface: #14171c;
+    --border: #22262d;
+    --text: #e7e9ec;
+    --muted: #9aa3ad;
+    --accent: #7dd3fc;
+    --code-bg: #111418;
+    --code-text: #d6deeb;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  main {
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 48px 24px 96px;
+  }
+  header {
+    margin-bottom: 40px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 {
+    font-size: 28px;
+    line-height: 1.25;
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 15px;
+    margin: 0;
+  }
+  h2 {
+    font-size: 22px;
+    line-height: 1.3;
+    margin: 48px 0 16px;
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    font-size: 17px;
+    margin: 28px 0 8px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  p { margin: 0 0 16px; }
+  ul { padding-left: 22px; margin: 0 0 16px; }
+  li { margin-bottom: 8px; }
+  strong { color: #fff; }
+  code {
+    font-family: "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
+    font-size: 0.9em;
+    background: var(--code-bg);
+    color: var(--code-text);
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+  }
+  .tldr {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    padding: 16px 20px;
+    margin: 0 0 24px;
+  }
+  .tldr p:last-child { margin-bottom: 0; }
+  .tldr .label {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  footer {
+    margin-top: 64px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Claude Code — context tokens &amp; <code>/clear</code> economics</h1>
+  <p class="subtitle">Notes on whether save/clear/restore actually saves tokens, and how to inspect the context window.</p>
+</header>
+
+<h2>Does <code>context-save</code> → <code>/clear</code> → <code>context-restore</code> save tokens?</h2>
+
+<div class="tldr">
+  <div class="label">TL;DR</div>
+  <p>Yes — but less than you'd think, and only if the saved context is much smaller than your current conversation.</p>
+</div>
+
+<h3>How the math works</h3>
+<ul>
+  <li><strong>What you save:</strong> <code>/clear</code> drops the entire conversation from context — the system prompt reloads fresh, but all prior tool results, file reads, and agent output are gone.</li>
+  <li><strong>What you pay:</strong> <code>context-restore</code> re-reads whatever files <code>context-save</code> wrote (usually a markdown summary in <code>.claude/context/</code> or similar). That summary is typically 2–10k tokens vs. a long session that can be 100k+.</li>
+  <li><strong>Net savings:</strong> real only when (a) your current context is bloated with tool output you don't need, and (b) the saved summary is genuinely compressed — not a verbatim dump.</li>
+</ul>
+
+<h3>Caveats</h3>
+<ul>
+  <li><strong>Prompt cache loss.</strong> <code>/clear</code> invalidates the cache. Your next turn pays full uncached input cost for the system prompt + <code>CLAUDE.md</code> stack, which can be ~15k tokens of instructions alone. If you were going to keep chatting for a while, the cache miss can eat the savings.</li>
+  <li><strong>Fidelity loss.</strong> The summary is a lossy snapshot. If you need exact file contents or prior reasoning, you'll re-read files and spend those tokens again anyway.</li>
+  <li><strong>Often not worth it.</strong> Let auto-compaction handle it, or just <code>/clear</code> without save/restore if you can brief the next session in one message.</li>
+</ul>
+
+<h3>When it's worth it</h3>
+<p><strong>Worth it:</strong> long exploratory session → short focused follow-up on a different aspect.</p>
+<p><strong>Not worth it:</strong> you're mid-task and will immediately re-load the same files.</p>
+
+<h2>How to see current session tokens</h2>
+
+<div class="tldr">
+  <div class="label">TL;DR</div>
+  <p>Use <code>/context</code> — it shows a breakdown of the current context window.</p>
+</div>
+
+<ul>
+  <li><code>/context</code> — breakdown of context window usage: system prompt, tools, MCP tools, memory files (<code>CLAUDE.md</code> stack), messages, and free space, with token counts for each.</li>
+  <li><code>/cost</code> — session token totals and API cost so far (input, output, cache reads, cache writes).</li>
+  <li><code>/compact</code> — manually compact the conversation when you want to reclaim space without losing continuity.</li>
+  <li><strong>Status line</strong> — can be configured to show live token usage; see <code>/statusline</code>.</li>
+</ul>
+
+<p>For a live read on this session specifically, <code>/context</code> is the one.</p>
+
+<footer>
+  Saved for late-night reading. Dark mode baked in. No tracking, no cookies.
+</footer>
+
+</main>
+</body>
+</html>
